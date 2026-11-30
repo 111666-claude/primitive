@@ -20,6 +20,7 @@ var (
 	Input      string
 	Outputs    flagArray
 	Background string
+	Palette    string
 	Configs    shapeConfigArray
 	Alpha      int
 	InputSize  int
@@ -66,6 +67,7 @@ func init() {
 	flag.Var(&Outputs, "o", "output image path")
 	flag.Var(&Configs, "n", "number of primitives")
 	flag.StringVar(&Background, "bg", "", "background color (hex)")
+	flag.StringVar(&Palette, "palette", "", "restrict shape colors to a comma-separated list of hex colors")
 	flag.IntVar(&Alpha, "a", 128, "alpha value")
 	flag.IntVar(&InputSize, "r", 256, "resize large input images to this size")
 	flag.IntVar(&OutputSize, "s", 1024, "output image size")
@@ -152,8 +154,25 @@ func main() {
 		bg = primitive.MakeHexColor(Background)
 	}
 
+	// determine fixed palette, if any
+	var palette []primitive.Color
+	if Palette != "" {
+		p, err := primitive.ParsePalette(Palette)
+		if err != nil {
+			ok = errorMessage(fmt.Sprintf("ERROR: %s", err))
+		} else {
+			palette = p
+		}
+	}
+	if !ok {
+		os.Exit(1)
+	}
+
 	// run algorithm
 	model := primitive.NewModel(input, bg, OutputSize, Workers)
+	if palette != nil {
+		model.SetPalette(palette)
+	}
 	primitive.Log(1, "%d: t=%.3f, score=%.6f\n", 0, 0.0, model.Score)
 	start := time.Now()
 	frame := 0

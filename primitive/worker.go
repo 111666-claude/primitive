@@ -17,6 +17,7 @@ type Worker struct {
 	Lines      []Scanline
 	Heatmap    *Heatmap
 	Rnd        *rand.Rand
+	Palette    []Color
 	Score      float64
 	Counter    int
 }
@@ -47,10 +48,17 @@ func (worker *Worker) Energy(shape Shape, alpha int) float64 {
 	worker.Counter++
 	lines := shape.Rasterize()
 	// worker.Heatmap.Add(lines)
-	color := computeColor(worker.Target, worker.Current, lines, alpha)
+	color := worker.computeColor(lines, alpha)
 	copyLines(worker.Buffer, worker.Current, lines)
 	drawLines(worker.Buffer, color, lines)
 	return differencePartial(worker.Target, worker.Current, worker.Buffer, worker.Score, lines)
+}
+
+func (worker *Worker) computeColor(lines []Scanline, alpha int) Color {
+	if len(worker.Palette) > 0 {
+		return computePaletteColor(worker.Target, worker.Current, lines, alpha, worker.Palette)
+	}
+	return computeColor(worker.Target, worker.Current, lines, alpha)
 }
 
 func (worker *Worker) BestHillClimbState(t ShapeType, a, n, age, m int) *State {

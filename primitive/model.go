@@ -20,6 +20,7 @@ type Model struct {
 	Colors     []Color
 	Scores     []float64
 	Workers    []*Worker
+	Palette    []Color
 }
 
 func NewModel(target image.Image, background Color, size, numWorkers int) *Model {
@@ -52,6 +53,15 @@ func NewModel(target image.Image, background Color, size, numWorkers int) *Model
 		model.Workers = append(model.Workers, worker)
 	}
 	return model
+}
+
+// SetPalette restricts shape colors to the given fixed palette. Passing an
+// empty or nil palette restores the default free-color behavior.
+func (model *Model) SetPalette(palette []Color) {
+	model.Palette = palette
+	for _, worker := range model.Workers {
+		worker.Palette = palette
+	}
 }
 
 func (model *Model) newContext() *gg.Context {
@@ -103,7 +113,7 @@ func (model *Model) SVG() string {
 func (model *Model) Add(shape Shape, alpha int) {
 	before := copyRGBA(model.Current)
 	lines := shape.Rasterize()
-	color := computeColor(model.Target, model.Current, lines, alpha)
+	color := model.computeColor(lines, alpha)
 	drawLines(model.Current, color, lines)
 	score := differencePartial(model.Target, before, model.Current, model.Score, lines)
 
@@ -114,6 +124,15 @@ func (model *Model) Add(shape Shape, alpha int) {
 
 	model.Context.SetRGBA255(color.R, color.G, color.B, color.A)
 	shape.Draw(model.Context, model.Scale)
+}
+
+// computeColor uses the same rule as the workers so the color committed
+// here matches the one assumed during candidate evaluation.
+func (model *Model) computeColor(lines []Scanline, alpha int) Color {
+	if len(model.Palette) > 0 {
+		return computePaletteColor(model.Target, model.Current, lines, alpha, model.Palette)
+	}
+	return computeColor(model.Target, model.Current, lines, alpha)
 }
 
 func (model *Model) Step(shapeType ShapeType, alpha, repeat int) int {

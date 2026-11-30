@@ -3,6 +3,7 @@ package primitive
 import (
 	"fmt"
 	"image/color"
+	"strconv"
 	"strings"
 )
 
@@ -41,4 +42,31 @@ func MakeHexColor(x string) Color {
 
 func (c *Color) NRGBA() color.NRGBA {
 	return color.NRGBA{uint8(c.R), uint8(c.G), uint8(c.B), uint8(c.A)}
+}
+
+// ParsePalette parses a comma-separated list of hex colors (e.g.
+// "ff0000, 00ff00, #0000ff") into a fixed palette. It returns an error
+// if any entry is not valid hex or if the list contains no colors.
+func ParsePalette(s string) ([]Color, error) {
+	var result []Color
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		hex := strings.TrimPrefix(part, "#")
+		switch len(hex) {
+		case 3, 4, 6, 8:
+		default:
+			return nil, fmt.Errorf("invalid palette color: %q", part)
+		}
+		if _, err := strconv.ParseUint(hex, 16, 32); err != nil {
+			return nil, fmt.Errorf("invalid palette color: %q", part)
+		}
+		result = append(result, MakeHexColor(part))
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("palette must contain at least one color")
+	}
+	return result, nil
 }

@@ -33,6 +33,61 @@ func computeColor(target, current *image.RGBA, lines []Scanline, alpha int) Colo
 	return Color{r, g, b, alpha}
 }
 
+// computePaletteColor picks the palette entry whose RGB, blended over the
+// scanlines with the given alpha, minimizes the squared error against the
+// target. The returned color keeps the palette RGB and the shape's alpha.
+func computePaletteColor(target, current *image.RGBA, lines []Scanline, alpha int, palette []Color) Color {
+	if len(palette) == 0 {
+		return computeColor(target, current, lines, alpha)
+	}
+	// For a candidate color c, the blended pixel is cur*(1-q) + c*q with
+	// q = alpha * coverage. The per-channel error is D - c*q where
+	// D = t - cur*(1-q). Summing (D - c*q)^2 gives
+	// sum(D^2) - 2*c*sum(D*q) + c^2*sum(q^2); the first term is constant
+	// across candidates, so we only accumulate sum(D*q) and sum(q^2).
+	var sdr, sdg, sdb, sqq float64
+	a := float64(alpha) / 255
+	for _, line := range lines {
+		q := a * float64(line.Alpha) / 0xffff
+		if q <= 0 {
+			continue
+		}
+		qq := q * q
+		i := target.PixOffset(line.X1, line.Y)
+		for x := line.X1; x <= line.X2; x++ {
+			dr := float64(target.Pix[i]) - float64(current.Pix[i])*(1-q)
+			dg := float64(target.Pix[i+1]) - float64(current.Pix[i+1])*(1-q)
+			db := float64(target.Pix[i+2]) - float64(current.Pix[i+2])*(1-q)
+			i += 4
+			sdr += dr * q
+			sdg += dg * q
+			sdb += db * q
+			sqq += qq
+		}
+	}
+	if sqq == 0 {
+		c := palette[0]
+		return Color{c.R, c.G, c.B, alpha}
+	}
+	best := palette[0]
+	bestScore := paletteScore(best, sdr, sdg, sdb, sqq)
+	for _, c := range palette[1:] {
+		score := paletteScore(c, sdr, sdg, sdb, sqq)
+		if score < bestScore {
+			best = c
+			bestScore = score
+		}
+	}
+	return Color{best.R, best.G, best.B, alpha}
+}
+
+func paletteScore(c Color, sdr, sdg, sdb, sqq float64) float64 {
+	r := float64(c.R)
+	g := float64(c.G)
+	b := float64(c.B)
+	return (r*r+g*g+b*b)*sqq - 2*(r*sdr+g*sdg+b*sdb)
+}
+
 func copyLines(dst, src *image.RGBA, lines []Scanline) {
 	for _, line := range lines {
 		a := dst.PixOffset(line.X1, line.Y)
