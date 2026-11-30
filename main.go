@@ -17,18 +17,20 @@ import (
 )
 
 var (
-	Input      string
-	Outputs    flagArray
-	Background string
-	Configs    shapeConfigArray
-	Alpha      int
-	InputSize  int
-	OutputSize int
-	Mode       int
-	Workers    int
-	Nth        int
-	Repeat     int
-	V, VV      bool
+	Input       string
+	Outputs     flagArray
+	Background  string
+	Configs     shapeConfigArray
+	Alpha       int
+	InputSize   int
+	OutputSize  int
+	Mode        int
+	Workers     int
+	Nth         int
+	Repeat      int
+	SnapshotIn  string
+	SnapshotOut string
+	V, VV       bool
 )
 
 type flagArray []string
@@ -73,6 +75,8 @@ func init() {
 	flag.IntVar(&Workers, "j", 0, "number of parallel workers (default uses all cores)")
 	flag.IntVar(&Nth, "nth", 1, "save every Nth frame (put \"%d\" in path)")
 	flag.IntVar(&Repeat, "rep", 0, "add N extra shapes per iteration with reduced search")
+	flag.StringVar(&SnapshotIn, "snapshot-in", "", "restore model from a snapshot file and continue from it")
+	flag.StringVar(&SnapshotOut, "snapshot-out", "", "save the model to a snapshot file after generating")
 	flag.BoolVar(&V, "v", false, "verbose")
 	flag.BoolVar(&VV, "vv", false, "very verbose")
 }
@@ -92,14 +96,26 @@ func main() {
 	// parse and validate arguments
 	flag.Parse()
 	ok := true
-	if Input == "" {
+	restoring := SnapshotIn != ""
+	if !restoring && Input == "" {
 		ok = errorMessage("ERROR: input argument required")
 	}
 	if len(Outputs) == 0 {
 		ok = errorMessage("ERROR: output argument required")
 	}
-	if len(Configs) == 0 {
+	if len(Configs) == 0 && !restoring {
 		ok = errorMessage("ERROR: number argument required")
+	}
+	if restoring {
+		// Restored state defines the target image, background and output
+		// geometry. Silently ignoring these flags would make it easy to
+		// believe the output was generated with them.
+		flag.Visit(func(visited *flag.Flag) {
+			switch visited.Name {
+			case "i", "r", "s", "bg":
+				ok = errorMessage("ERROR: -" + visited.Name + " cannot be used with -snapshot-in (the snapshot provides it)")
+			}
+		})
 	}
 	if len(Configs) == 1 {
 		Configs[0].Mode = Mode
@@ -107,12 +123,19 @@ func main() {
 		Configs[0].Repeat = Repeat
 	}
 	for _, config := range Configs {
-		if config.Count < 1 {
-			ok = errorMessage("ERROR: number argument must be > 0")
+		if config.Count < 0 || (!restoring && config.Count < 1) {
+			ok = errorMessage("ERROR: number argument must be >= 0 (or > 0 without -snapshot-in)")
+		}
+		if config.Mode < 0 || config.Mode > 8 {
+			ok = errorMessage("ERROR: mode must be between 0 and 8")
+		}
+		if config.Alpha < 0 || config.Alpha > 255 {
+			ok = errorMessage("ERROR: alpha must be between 0 and 255")
 		}
 	}
 	if !ok {
 		fmt.Println("Usage: primitive [OPTIONS] -i input -o output -n count")
+		fmt.Println("       primitive [OPTIONS] -snapshot-in state.json -o output -n count")
 		flag.PrintDefaults()
 		os.Exit(1)
 	}
@@ -133,27 +156,42 @@ func main() {
 		Workers = runtime.NumCPU()
 	}
 
-	// read input image
-	primitive.Log(1, "reading %s\n", Input)
-	input, err := primitive.LoadImage(Input)
-	check(err)
-
-	// scale down input image if needed
-	size := uint(InputSize)
-	if size > 0 {
-		input = resize.Thumbnail(size, size, input, resize.Bilinear)
-	}
-
-	// determine background color
-	var bg primitive.Color
-	if Background == "" {
-		bg = primitive.MakeColor(primitive.AverageImageColor(input))
+	var model *primitive.Model
+	if restoring {
+		// The snapshot contains the target, background, output geometry and
+		// shape history. LoadSnapshot validates all of it before returning.
+		primitive.Log(1, "restoring %s\n", SnapshotIn)
+		var err error
+		model, err = primitive.LoadSnapshotFile(SnapshotIn, Workers)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "ERROR:", err)
+			os.Exit(1)
+		}
+		primitive.Log(1, "restored %d shapes, score=%.6f\n", len(model.Shapes), model.Score)
 	} else {
-		bg = primitive.MakeHexColor(Background)
+		// read input image
+		primitive.Log(1, "reading %s\n", Input)
+		input, err := primitive.LoadImage(Input)
+		check(err)
+
+		// scale down input image if needed
+		size := uint(InputSize)
+		if size > 0 {
+			input = resize.Thumbnail(size, size, input, resize.Bilinear)
+		}
+
+		// determine background color
+		var bg primitive.Color
+		if Background == "" {
+			bg = primitive.MakeColor(primitive.AverageImageColor(input))
+		} else {
+			bg = primitive.MakeHexColor(Background)
+		}
+
+		model = primitive.NewModel(input, bg, OutputSize, Workers)
 	}
 
 	// run algorithm
-	model := primitive.NewModel(input, bg, OutputSize, Workers)
 	primitive.Log(1, "%d: t=%.3f, score=%.6f\n", 0, 0.0, model.Score)
 	start := time.Now()
 	frame := 0
@@ -171,37 +209,61 @@ func main() {
 			elapsed := time.Since(start).Seconds()
 			primitive.Log(1, "%d: t=%.3f, score=%.6f, n=%d, n/s=%s\n", frame, elapsed, model.Score, n, nps)
 
-			// write output image(s)
+			// write per-frame output image(s)
 			for _, output := range Outputs {
-				ext := strings.ToLower(filepath.Ext(output))
-				if output == "-" {
-					ext = ".svg"
-				}
+				ext := outputExt(output)
 				percent := strings.Contains(output, "%")
 				saveFrames := percent && ext != ".gif"
 				saveFrames = saveFrames && frame%Nth == 0
 				last := j == len(Configs)-1 && i == config.Count-1
-				if saveFrames || last {
-					path := output
-					if percent {
-						path = fmt.Sprintf(output, frame)
-					}
+				if saveFrames || (percent && last) {
+					path := fmt.Sprintf(output, frame)
 					primitive.Log(1, "writing %s\n", path)
-					switch ext {
-					default:
-						check(fmt.Errorf("unrecognized file extension: %s", ext))
-					case ".png":
-						check(primitive.SavePNG(path, model.Context.Image()))
-					case ".jpg", ".jpeg":
-						check(primitive.SaveJPG(path, model.Context.Image(), 95))
-					case ".svg":
-						check(primitive.SaveFile(path, model.SVG()))
-					case ".gif":
-						frames := model.Frames(0.001)
-						check(primitive.SaveGIFImageMagick(path, frames, 50, 250))
-					}
+					check(writeOutput(path, ext, model))
 				}
 			}
 		}
+	}
+
+	// write final output image(s). This also covers a restored model with no
+	// new shapes requested.
+	for _, output := range Outputs {
+		if strings.Contains(output, "%") {
+			continue
+		}
+		primitive.Log(1, "writing %s\n", output)
+		check(writeOutput(output, outputExt(output), model))
+	}
+
+	// save the model so later runs can continue from here
+	if SnapshotOut != "" {
+		primitive.Log(1, "writing snapshot %s\n", SnapshotOut)
+		if err := model.SaveSnapshot(SnapshotOut); err != nil {
+			fmt.Fprintln(os.Stderr, "ERROR:", err)
+			os.Exit(1)
+		}
+	}
+}
+
+func outputExt(output string) string {
+	ext := strings.ToLower(filepath.Ext(output))
+	if output == "-" {
+		ext = ".svg"
+	}
+	return ext
+}
+
+func writeOutput(path, ext string, model *primitive.Model) error {
+	switch ext {
+	default:
+		return fmt.Errorf("unrecognized file extension: %s", ext)
+	case ".png":
+		return primitive.SavePNG(path, model.Context.Image())
+	case ".jpg", ".jpeg":
+		return primitive.SaveJPG(path, model.Context.Image(), 95)
+	case ".svg":
+		return primitive.SaveFile(path, model.SVG())
+	case ".gif":
+		return primitive.SaveGIFImageMagick(path, model.Frames(0.001), 50, 250)
 	}
 }

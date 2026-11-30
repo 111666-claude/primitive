@@ -39,8 +39,34 @@ Small input images should be used (like 256x256px). You don't need the detail an
 | `a` | 128 | color alpha (use `0` to let the algorithm choose alpha for each shape) |
 | `bg` | avg | starting background color (hex) |
 | `j` | 0 | number of parallel workers (default uses all cores) |
+| `snapshot-out` | n/a | save the model to this JSON file after generating |
+| `snapshot-in` | n/a | restore the model from a snapshot and continue generating from it |
 | `v` | off | verbose output |
 | `vv` | off | very verbose output |
+
+### Saving and Resuming
+
+Generation can take a while, so the model can be saved and resumed later. A
+snapshot records the target image, background color, output geometry, score,
+and the ordered shapes with their colors and per-shape scores.
+
+    # generate 50 shapes, then save the model
+    primitive -i input.png -o out.png -n 50 -snapshot-out state.json
+
+    # resume from the saved model and add 50 more shapes
+    primitive -snapshot-in state.json -o out2.png -o out2.svg -n 50
+
+    # re-render the saved model without adding shapes
+    primitive -snapshot-in state.json -o out.png -o out.svg -n 0
+
+When `-snapshot-in` is used, the input image, resize, output size and
+background come from the snapshot; passing `-i`, `-r`, `-s` or `-bg` alongside
+it is an error. Restoring replays the shape history and checks the result
+against the stored score and raster, so a snapshot with a mismatched target
+size, an unknown shape type, or otherwise damaged data fails to load instead of
+silently returning a model with a wrong score. The random sequence is not
+restored, so shapes generated after resuming will differ from an uninterrupted
+run.
 
 ### Output Formats
 

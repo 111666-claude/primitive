@@ -25,18 +25,7 @@ type Model struct {
 func NewModel(target image.Image, background Color, size, numWorkers int) *Model {
 	w := target.Bounds().Size().X
 	h := target.Bounds().Size().Y
-	aspect := float64(w) / float64(h)
-	var sw, sh int
-	var scale float64
-	if aspect >= 1 {
-		sw = size
-		sh = int(float64(size) / aspect)
-		scale = float64(size) / float64(w)
-	} else {
-		sw = int(float64(size) * aspect)
-		sh = size
-		scale = float64(size) / float64(h)
-	}
+	sw, sh, scale := modelGeometry(w, h, size)
 
 	model := &Model{}
 	model.Sw = sw
@@ -52,6 +41,20 @@ func NewModel(target image.Image, background Color, size, numWorkers int) *Model
 		model.Workers = append(model.Workers, worker)
 	}
 	return model
+}
+
+func modelGeometry(w, h, size int) (sw, sh int, scale float64) {
+	aspect := float64(w) / float64(h)
+	if aspect >= 1 {
+		sw = size
+		sh = int(float64(size) / aspect)
+		scale = float64(size) / float64(w)
+	} else {
+		sw = int(float64(size) * aspect)
+		sh = size
+		scale = float64(size) / float64(h)
+	}
+	return
 }
 
 func (model *Model) newContext() *gg.Context {
