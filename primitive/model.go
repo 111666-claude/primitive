@@ -20,9 +20,28 @@ type Model struct {
 	Colors     []Color
 	Scores     []float64
 	Workers    []*Worker
+	Weights    *Weights // optional per-pixel weights; nil means every pixel weighs 1
 }
 
+// NewModel builds an unweighted model, preserving the original behavior
+// exactly.
 func NewModel(target image.Image, background Color, size, numWorkers int) *Model {
+	return NewModelWeighted(target, nil, background, size, numWorkers)
+}
+
+// NewModelWeighted builds a model whose scores and shape selection are driven
+// by per-pixel non-negative weights. When weights is nil the model behaves
+// identically to one built with NewModel. The caller retains ownership of the
+// weight map; neither the target image nor the weights are modified.
+func NewModelWeighted(target image.Image, weights *Weights, background Color, size, numWorkers int) *Model {
+	if weights != nil {
+		b := target.Bounds()
+		if weights.W != b.Dx() || weights.H != b.Dy() {
+			// dimensions are normally validated earlier when the weights are
+			// constructed; keep the guard so library callers cannot desync them
+			panic(ErrWeightsSize)
+		}
+	}
 	w := target.Bounds().Size().X
 	h := target.Bounds().Size().Y
 	aspect := float64(w) / float64(h)
@@ -44,11 +63,12 @@ func NewModel(target image.Image, background Color, size, numWorkers int) *Model
 	model.Scale = scale
 	model.Background = background
 	model.Target = imageToRGBA(target)
+	model.Weights = weights
 	model.Current = uniformRGBA(target.Bounds(), background.NRGBA())
-	model.Score = differenceFull(model.Target, model.Current)
+	model.Score = differenceFullWeighted(model.Target, model.Current, weights)
 	model.Context = model.newContext()
 	for i := 0; i < numWorkers; i++ {
-		worker := NewWorker(model.Target)
+		worker := NewWorkerWeighted(model.Target, weights)
 		model.Workers = append(model.Workers, worker)
 	}
 	return model
@@ -103,9 +123,9 @@ func (model *Model) SVG() string {
 func (model *Model) Add(shape Shape, alpha int) {
 	before := copyRGBA(model.Current)
 	lines := shape.Rasterize()
-	color := computeColor(model.Target, model.Current, lines, alpha)
+	color := computeColorWeighted(model.Target, model.Current, model.Weights, lines, alpha)
 	drawLines(model.Current, color, lines)
-	score := differencePartial(model.Target, before, model.Current, model.Score, lines)
+	score := differencePartialWeighted(model.Target, before, model.Current, model.Weights, model.Score, lines)
 
 	model.Score = score
 	model.Shapes = append(model.Shapes, shape)

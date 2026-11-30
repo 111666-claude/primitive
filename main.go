@@ -18,6 +18,7 @@ import (
 
 var (
 	Input      string
+	Weights    string
 	Outputs    flagArray
 	Background string
 	Configs    shapeConfigArray
@@ -63,6 +64,7 @@ func (i *shapeConfigArray) Set(value string) error {
 
 func init() {
 	flag.StringVar(&Input, "i", "", "input image path")
+	flag.StringVar(&Weights, "w", "", "optional per-pixel weight image path (grayscale; white=full weight, black=ignored); must match the input image size")
 	flag.Var(&Outputs, "o", "output image path")
 	flag.Var(&Configs, "n", "number of primitives")
 	flag.StringVar(&Background, "bg", "", "background color (hex)")
@@ -138,6 +140,30 @@ func main() {
 	input, err := primitive.LoadImage(Input)
 	check(err)
 
+	// optionally read the per-pixel weight map. It is validated against the
+	// unresized input dimensions and then resized with nearest-neighbor
+	// sampling so that zero/non-zero regions stay crisp; neither the input
+	// image nor the weight image buffers are modified.
+	var weights *primitive.Weights
+	if Weights != "" {
+		primitive.Log(1, "reading weights %s\n", Weights)
+		weightImage, err := primitive.LoadImage(Weights)
+		check(err)
+		ib := input.Bounds()
+		wb := weightImage.Bounds()
+		if wb.Dx() != ib.Dx() || wb.Dy() != ib.Dy() {
+			check(fmt.Errorf(
+				"weight image size %dx%d does not match input image size %dx%d",
+				wb.Dx(), wb.Dy(), ib.Dx(), ib.Dy()))
+		}
+		size := uint(InputSize)
+		if size > 0 {
+			weightImage = resize.Thumbnail(size, size, weightImage, resize.NearestNeighbor)
+		}
+		weights, err = primitive.WeightsFromImage(weightImage)
+		check(err)
+	}
+
 	// scale down input image if needed
 	size := uint(InputSize)
 	if size > 0 {
@@ -153,7 +179,7 @@ func main() {
 	}
 
 	// run algorithm
-	model := primitive.NewModel(input, bg, OutputSize, Workers)
+	model := primitive.NewModelWeighted(input, weights, bg, OutputSize, Workers)
 	primitive.Log(1, "%d: t=%.3f, score=%.6f\n", 0, 0.0, model.Score)
 	start := time.Now()
 	frame := 0

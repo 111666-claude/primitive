@@ -35,6 +35,7 @@ Small input images should be used (like 256x256px). You don't need the detail an
 | Flag | Default | Description |
 | --- | --- | --- |
 | `i` | n/a | input file |
+| `w` | n/a | optional per-pixel weight image (grayscale; white = full weight, black = ignored). Must match the input image dimensions. Zero-weight pixels never affect scoring or shape selection, so you can emphasize a subject and suppress the background. |
 | `o` | n/a | output file |
 | `n` | n/a | number of shapes |
 | `m` | 1 | mode: 0=combo, 1=triangle, 2=rect, 3=ellipse, 4=circle, 5=rotatedrect, 6=beziers, 7=rotatedellipse, 8=polygon |

@@ -19,15 +19,25 @@ type Worker struct {
 	Rnd        *rand.Rand
 	Score      float64
 	Counter    int
+	Weights    *Weights // optional per-pixel weights; nil means every pixel weighs 1
 }
 
+// NewWorker builds a worker with no weight map, preserving the original
+// unweighted behavior.
 func NewWorker(target *image.RGBA) *Worker {
+	return NewWorkerWeighted(target, nil)
+}
+
+// NewWorkerWeighted builds a worker that scores candidates with the given
+// per-pixel weights. A nil weights map gives the original behavior.
+func NewWorkerWeighted(target *image.RGBA, weights *Weights) *Worker {
 	w := target.Bounds().Size().X
 	h := target.Bounds().Size().Y
 	worker := Worker{}
 	worker.W = w
 	worker.H = h
 	worker.Target = target
+	worker.Weights = weights
 	worker.Buffer = image.NewRGBA(target.Bounds())
 	worker.Rasterizer = raster.NewRasterizer(w, h)
 	worker.Lines = make([]Scanline, 0, 4096) // TODO: based on height
@@ -43,14 +53,20 @@ func (worker *Worker) Init(current *image.RGBA, score float64) {
 	worker.Heatmap.Clear()
 }
 
+// Energy rasterizes the candidate shape, computes its (possibly weighted)
+// optimal color and the resulting score. The same weight semantics apply here
+// as in the full-image score: zero-weight pixels are ignored by both the color
+// computation and the partial score, so a shape that only changes zero-weight
+// pixels has energy equal to the current score and can never be selected as an
+// improvement.
 func (worker *Worker) Energy(shape Shape, alpha int) float64 {
 	worker.Counter++
 	lines := shape.Rasterize()
 	// worker.Heatmap.Add(lines)
-	color := computeColor(worker.Target, worker.Current, lines, alpha)
+	color := computeColorWeighted(worker.Target, worker.Current, worker.Weights, lines, alpha)
 	copyLines(worker.Buffer, worker.Current, lines)
 	drawLines(worker.Buffer, color, lines)
-	return differencePartial(worker.Target, worker.Current, worker.Buffer, worker.Score, lines)
+	return differencePartialWeighted(worker.Target, worker.Current, worker.Buffer, worker.Weights, worker.Score, lines)
 }
 
 func (worker *Worker) BestHillClimbState(t ShapeType, a, n, age, m int) *State {
