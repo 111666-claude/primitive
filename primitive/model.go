@@ -23,6 +23,30 @@ type Model struct {
 }
 
 func NewModel(target image.Image, background Color, size, numWorkers int) *Model {
+	model := newModelBase(target, background, size)
+	for i := 0; i < numWorkers; i++ {
+		worker := NewWorker(model.Target)
+		model.Workers = append(model.Workers, worker)
+	}
+	return model
+}
+
+// NewModelWithSeed behaves like NewModel but seeds the whole run
+// deterministically. Each worker gets an independent random stream derived
+// from the master seed, so identical inputs, parameters, seed and worker
+// counts produce identical shapes, colors, scores and output images.
+func NewModelWithSeed(target image.Image, background Color, size, numWorkers int, seed int64) *Model {
+	model := newModelBase(target, background, size)
+	for i := 0; i < numWorkers; i++ {
+		worker := NewWorkerWithSeed(model.Target, seed, i)
+		model.Workers = append(model.Workers, worker)
+	}
+	return model
+}
+
+// newModelBase contains the worker-independent setup shared by NewModel and
+// NewModelWithSeed.
+func newModelBase(target image.Image, background Color, size int) *Model {
 	w := target.Bounds().Size().X
 	h := target.Bounds().Size().Y
 	aspect := float64(w) / float64(h)
@@ -47,10 +71,6 @@ func NewModel(target image.Image, background Color, size, numWorkers int) *Model
 	model.Current = uniformRGBA(target.Bounds(), background.NRGBA())
 	model.Score = differenceFull(model.Target, model.Current)
 	model.Context = model.newContext()
-	for i := 0; i < numWorkers; i++ {
-		worker := NewWorker(model.Target)
-		model.Workers = append(model.Workers, worker)
-	}
 	return model
 }
 
@@ -146,7 +166,7 @@ func (model *Model) Step(shapeType ShapeType, alpha, repeat int) int {
 
 func (model *Model) runWorkers(t ShapeType, a, n, age, m int) *State {
 	wn := len(model.Workers)
-	ch := make(chan *State, wn)
+	ch := make(chan workerResult, wn)
 	wm := m / wn
 	if m%wn != 0 {
 		wm++
@@ -154,21 +174,36 @@ func (model *Model) runWorkers(t ShapeType, a, n, age, m int) *State {
 	for i := 0; i < wn; i++ {
 		worker := model.Workers[i]
 		worker.Init(model.Current, model.Score)
-		go model.runWorker(worker, t, a, n, age, wm, ch)
+		go model.runWorker(i, worker, t, a, n, age, wm, ch)
 	}
-	var bestEnergy float64
-	var bestState *State
+	// Place every candidate into its worker's slot. Selecting by index
+	// afterwards (rather than by channel arrival order) makes the result
+	// independent of which goroutine finishes first and gives tied energies
+	// a deterministic winner: the worker with the smallest index.
+	states := make([]*State, wn)
 	for i := 0; i < wn; i++ {
-		state := <-ch
-		energy := state.Energy()
-		if i == 0 || energy < bestEnergy {
+		result := <-ch
+		states[result.index] = result.state
+	}
+	bestState := states[0]
+	bestEnergy := bestState.Energy()
+	for i := 1; i < wn; i++ {
+		energy := states[i].Energy()
+		if energy < bestEnergy {
 			bestEnergy = energy
-			bestState = state
+			bestState = states[i]
 		}
 	}
 	return bestState
 }
 
-func (model *Model) runWorker(worker *Worker, t ShapeType, a, n, age, m int, ch chan *State) {
-	ch <- worker.BestHillClimbState(t, a, n, age, m)
+// workerResult pairs a worker's candidate state with its fixed index so the
+// collector never depends on goroutine completion order.
+type workerResult struct {
+	index int
+	state *State
+}
+
+func (model *Model) runWorker(index int, worker *Worker, t ShapeType, a, n, age, m int, ch chan<- workerResult) {
+	ch <- workerResult{index, worker.BestHillClimbState(t, a, n, age, m)}
 }

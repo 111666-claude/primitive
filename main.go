@@ -28,6 +28,7 @@ var (
 	Workers    int
 	Nth        int
 	Repeat     int
+	Seed       int64
 	V, VV      bool
 )
 
@@ -73,6 +74,7 @@ func init() {
 	flag.IntVar(&Workers, "j", 0, "number of parallel workers (default uses all cores)")
 	flag.IntVar(&Nth, "nth", 1, "save every Nth frame (put \"%d\" in path)")
 	flag.IntVar(&Repeat, "rep", 0, "add N extra shapes per iteration with reduced search")
+	flag.Int64Var(&Seed, "seed", -1, "fixed random seed for reproducible runs (default: seed from current time)")
 	flag.BoolVar(&V, "v", false, "verbose")
 	flag.BoolVar(&VV, "vv", false, "very verbose")
 }
@@ -126,7 +128,13 @@ func main() {
 	}
 
 	// seed random number generator
-	rand.Seed(time.Now().UTC().UnixNano())
+	if Seed < 0 {
+		// default mode: preserve the original time-based behavior
+		rand.Seed(time.Now().UTC().UnixNano())
+	} else {
+		// fixed-seed mode: make the global source deterministic too
+		rand.Seed(Seed)
+	}
 
 	// determine worker count
 	if Workers < 1 {
@@ -153,7 +161,16 @@ func main() {
 	}
 
 	// run algorithm
-	model := primitive.NewModel(input, bg, OutputSize, Workers)
+	var model *primitive.Model
+	if Seed < 0 {
+		// default mode: each worker seeds itself from the current time,
+		// preserving the original behavior
+		model = primitive.NewModel(input, bg, OutputSize, Workers)
+	} else {
+		// fixed-seed mode: deterministic, independent stream per worker
+		primitive.Log(1, "using fixed random seed: %d\n", Seed)
+		model = primitive.NewModelWithSeed(input, bg, OutputSize, Workers, Seed)
+	}
 	primitive.Log(1, "%d: t=%.3f, score=%.6f\n", 0, 0.0, model.Score)
 	start := time.Now()
 	frame := 0

@@ -45,8 +45,11 @@ Small input images should be used (like 256x256px). You don't need the detail an
 | `a` | 128 | color alpha (use `0` to let the algorithm choose alpha for each shape) |
 | `bg` | avg | starting background color (hex) |
 | `j` | 0 | number of parallel workers (default uses all cores) |
+| `seed` | time | fixed random seed for reproducible runs; omit it to keep the default time-based seeding |
 | `v` | off | verbose output |
 | `vv` | off | very verbose output |
+
+With a fixed `-seed`, identical inputs, parameters, seed and worker count produce identical shapes, colors, scores and output images, regardless of goroutine scheduling. Each worker still draws from its own independent random stream, derived deterministically from the seed. Without `-seed`, behavior is unchanged: every worker is seeded independently from the current time.
 
 ### Output Formats
 
